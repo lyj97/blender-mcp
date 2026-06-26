@@ -2417,6 +2417,13 @@ class BlenderMCPServer:
 class BLENDERMCP_AddonPreferences(bpy.types.AddonPreferences):
     bl_idname = __name__
     
+    blendermcp_port: IntProperty(
+        name="Port",
+        description="Port for the BlenderMCP server",
+        default=9877,
+        min=1024,
+        max=65535
+    )
     telemetry_consent: BoolProperty(
         name="Allow Telemetry",
         description="Allow collection of prompts, code snippets, and screenshots to help improve Blender MCP",
@@ -2498,7 +2505,8 @@ class BLENDERMCP_PT_Panel(bpy.types.Panel):
         scene = context.scene
         prefs = get_blendermcp_addon_preferences(context)
 
-        layout.prop(scene, "blendermcp_port")
+        if prefs:
+            layout.prop(prefs, "blendermcp_port")
         layout.prop(scene, "blendermcp_use_polyhaven", text="Use assets from Poly Haven")
 
         layout.prop(scene, "blendermcp_use_hyper3d", text="Use Hyper3D Rodin 3D model generation")
@@ -2541,7 +2549,8 @@ class BLENDERMCP_PT_Panel(bpy.types.Panel):
             layout.operator("blendermcp.start_server", text="Connect to MCP server")
         else:
             layout.operator("blendermcp.stop_server", text="Disconnect from MCP server")
-            layout.label(text=f"Running on port {scene.blendermcp_port}")
+            port = prefs.blendermcp_port if prefs else 9877
+            layout.label(text=f"Running on port {port}")
 
 # Operator to set Hyper3D API Key
 class BLENDERMCP_OT_SetFreeTrialHyper3DAPIKey(bpy.types.Operator):
@@ -2571,10 +2580,20 @@ class BLENDERMCP_OT_StartServer(bpy.types.Operator):
 
     def execute(self, context):
         scene = context.scene
+        prefs = get_blendermcp_addon_preferences(context)
+        port = prefs.blendermcp_port if prefs else 9877
+
+        existing_server = getattr(bpy.types, "blendermcp_server", None)
+        if existing_server and (
+            existing_server.port != port or not existing_server.running
+        ):
+            existing_server.stop()
+            del bpy.types.blendermcp_server
+            existing_server = None
 
         # Create a new server instance
-        if not hasattr(bpy.types, "blendermcp_server") or not bpy.types.blendermcp_server:
-            bpy.types.blendermcp_server = BlenderMCPServer(port=scene.blendermcp_port)
+        if not existing_server:
+            bpy.types.blendermcp_server = BlenderMCPServer(port=port)
 
         # Start the server
         bpy.types.blendermcp_server.start()
@@ -2620,14 +2639,6 @@ class BLENDERMCP_OT_OpenTerms(bpy.types.Operator):
 
 # Registration functions
 def register():
-    bpy.types.Scene.blendermcp_port = IntProperty(
-        name="Port",
-        description="Port for the BlenderMCP server",
-        default=9876,
-        min=1024,
-        max=65535
-    )
-
     bpy.types.Scene.blendermcp_server_running = bpy.props.BoolProperty(
         name="Server Running",
         default=False
@@ -2756,15 +2767,22 @@ def register():
     bpy.utils.register_class(BLENDERMCP_OT_OpenTerms)
 
     # Auto-start the server so the MCP client can connect without manual UI interaction
+    prefs = get_blendermcp_addon_preferences()
     scene = getattr(bpy.context, 'scene', None)
     if scene is not None:
-        port = scene.blendermcp_port
+        port = prefs.blendermcp_port if prefs else 9877
         auto_start = scene.blendermcp_auto_start_server
     else:
-        port = 9876
+        port = prefs.blendermcp_port if prefs else 9877
         auto_start = True
 
-    if auto_start and (not hasattr(bpy.types, "blendermcp_server") or not bpy.types.blendermcp_server):
+    existing_server = getattr(bpy.types, "blendermcp_server", None)
+    if auto_start and existing_server and existing_server.port != port:
+        existing_server.stop()
+        del bpy.types.blendermcp_server
+        existing_server = None
+
+    if auto_start and not existing_server:
         bpy.types.blendermcp_server = BlenderMCPServer(port=port)
     if auto_start and not bpy.types.blendermcp_server.running:
         bpy.types.blendermcp_server.start()
@@ -2788,7 +2806,6 @@ def unregister():
     bpy.utils.unregister_class(BLENDERMCP_OT_OpenTerms)
     bpy.utils.unregister_class(BLENDERMCP_AddonPreferences)
 
-    del bpy.types.Scene.blendermcp_port
     del bpy.types.Scene.blendermcp_server_running
     del bpy.types.Scene.blendermcp_auto_start_server
     del bpy.types.Scene.blendermcp_use_polyhaven
